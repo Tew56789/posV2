@@ -1,17 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiPlus, FiEdit2, FiTrash2, FiSearch, FiAward } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { customerAPI } from '../services/api';
+import { getApiErrorMessage } from '../utils/errors';
 
 const Customers = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [filteredCustomers, setFilteredCustomers] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [message, setMessage] = useState({ type: '', text: '' });
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const [formData, setFormData] = useState({
     customer_name: '',
     phone: '',
@@ -21,7 +26,7 @@ const Customers = () => {
   });
 
   // Fetch customers
-  const fetchCustomers = async () => {
+  const fetchCustomers = useCallback(async () => {
     setLoading(true);
     try {
       const response = await customerAPI.getAll();
@@ -32,15 +37,15 @@ const Customers = () => {
       }
     } catch (error) {
       console.error('Error fetching customers:', error);
-      alert(t('customers.errorFetching'));
+      setMessage({ type: 'error', text: t('customers.errorFetching') });
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
   useEffect(() => {
     fetchCustomers();
-  }, []);
+  }, [fetchCustomers]);
 
   // Filter customers
   useEffect(() => {
@@ -64,7 +69,7 @@ const Customers = () => {
     e.preventDefault();
 
     if (!formData.customer_name || !formData.phone) {
-      alert(t('common.fillAllFields'));
+      setMessage({ type: 'error', text: t('common.fillAllFields') });
       return;
     }
 
@@ -75,7 +80,7 @@ const Customers = () => {
       const data = response.data;
 
       if (data.success) {
-        alert(editingId ? t('customers.updatedSuccess') : t('customers.createdSuccess'));
+        setMessage({ type: 'success', text: editingId ? t('customers.updatedSuccess') : t('customers.createdSuccess') });
         setShowForm(false);
         setEditingId(null);
         setFormData({
@@ -87,11 +92,11 @@ const Customers = () => {
         });
         fetchCustomers();
       } else {
-        alert(data.error || data.message || t('customers.errorSaving'));
+        setMessage({ type: 'error', text: data.error || data.message || t('customers.errorSaving') });
       }
     } catch (error) {
       console.error('Error:', error);
-      alert(error.response?.data?.error || error.response?.data?.message || t('customers.errorSaving'));
+      setMessage({ type: 'error', text: getApiErrorMessage(error, t('customers.errorSaving'), i18n.language) });
     }
   };
 
@@ -109,25 +114,30 @@ const Customers = () => {
   };
 
   // Handle delete
-  const handleDelete = async (id) => {
-    if (!window.confirm(t('customers.confirmDelete'))) {
-      return;
-    }
-
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
     try {
-      const response = await customerAPI.delete(id);
+      const response = await customerAPI.delete(pendingDeleteId);
       const data = response.data;
 
       if (data.success) {
-        alert(t('customers.deletedSuccess'));
+        setMessage({ type: 'success', text: t('customers.deletedSuccess') });
         fetchCustomers();
       } else {
-        alert(data.error || data.message || t('customers.errorDeleting'));
+        setMessage({ type: 'error', text: data.error || data.message || t('customers.errorDeleting') });
       }
     } catch (error) {
       console.error('Error:', error);
-      alert(error.response?.data?.error || error.response?.data?.message || t('customers.errorDeleting'));
+      setMessage({ type: 'error', text: getApiErrorMessage(error, t('customers.errorDeleting'), i18n.language) });
+    } finally {
+      setShowDeleteConfirm(false);
+      setPendingDeleteId(null);
     }
+  };
+
+  const handleDelete = (id) => {
+    setPendingDeleteId(id);
+    setShowDeleteConfirm(true);
   };
 
   const getMemberStatusColor = (status) => {
@@ -156,6 +166,18 @@ const Customers = () => {
           </div>
           <LanguageSwitcher />
         </div>
+
+        {message.text && (
+          <div
+            className={`mb-6 rounded-lg border px-4 py-3 text-sm font-medium ${
+              message.type === 'success'
+                ? 'border-green-200 bg-green-50 text-green-800'
+                : 'border-red-200 bg-red-50 text-red-800'
+            }`}
+          >
+            {message.text}
+          </div>
+        )}
 
         {/* Add Button */}
         <button
@@ -336,6 +358,18 @@ const Customers = () => {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title={t('common.confirmDelete')}
+        message={t('customers.confirmDelete')}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={confirmDelete}
+        onCancel={() => {
+          setShowDeleteConfirm(false);
+          setPendingDeleteId(null);
+        }}
+      />
     </div>
   );
 };

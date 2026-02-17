@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { FiAlertTriangle, FiPlus, FiEdit2, FiTrash2, FiRotateCw, FiArrowLeft, FiX, FiCheckCircle } from 'react-icons/fi';
 import { alertAPI, adjustmentAPI, transferAPI, productAPI } from '../services/api';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { getApiErrorMessage } from '../utils/errors';
 
 const FormModal = ({ title, onSave, onClose, children, submitLabel, cancelLabel }) => (
   <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -28,7 +30,7 @@ const FormModal = ({ title, onSave, onClose, children, submitLabel, cancelLabel 
 );
 
 const Inventory = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('alerts');
   const [alerts, setAlerts] = useState([]);
@@ -39,6 +41,11 @@ const Inventory = () => {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [message, setMessage] = useState({ type: '', text: '' });
+  const [confirmDialog, setConfirmDialog] = useState({
+    open: false,
+    message: '',
+    onConfirm: null,
+  });
 
   const [alertForm, setAlertForm] = useState({
     product_id: '',
@@ -136,22 +143,20 @@ const Inventory = () => {
       setAlertForm({ product_id: '', minimum_level: '', maximum_level: '', reorder_quantity: '' });
       await loadAlerts();
     } catch (error) {
-      setMessage({ type: 'error', text: error.response?.data?.message || t('inventory.failedSaveAlert') });
+      setMessage({ type: 'error', text: getApiErrorMessage(error, t('inventory.failedSaveAlert'), i18n.language) });
       setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
   };
 
   const handleDeleteAlert = async (id) => {
-    if (window.confirm(t('common.confirmDelete'))) {
-      try {
-        await alertAPI.delete(id);
-        setMessage({ type: 'success', text: t('inventory.alertDeleted') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-        await loadAlerts();
-      } catch (error) {
-        setMessage({ type: 'error', text: t('inventory.failedDelete') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-      }
+    try {
+      await alertAPI.delete(id);
+      setMessage({ type: 'success', text: t('inventory.alertDeleted') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+      await loadAlerts();
+    } catch (error) {
+      setMessage({ type: 'error', text: t('inventory.failedDelete') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
   };
 
@@ -187,22 +192,20 @@ const Inventory = () => {
       setAdjustmentForm({ product_id: '', adjustment_type: 'increase', quantity_changed: '', reason: 'manual_adjustment' });
       await loadAdjustments();
     } catch (error) {
-      setMessage({ type: 'error', text: error.response?.data?.error || error.response?.data?.message || t('inventory.failedSave') });
+      setMessage({ type: 'error', text: getApiErrorMessage(error, t('inventory.failedSave'), i18n.language) });
       setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
   };
 
   const handleDeleteAdjustment = async (id) => {
-    if (window.confirm(t('common.confirmDelete'))) {
-      try {
-        await adjustmentAPI.delete(id);
-        setMessage({ type: 'success', text: t('inventory.deleted') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-        await loadAdjustments();
-      } catch (error) {
-        setMessage({ type: 'error', text: t('inventory.failedDelete') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-      }
+    try {
+      await adjustmentAPI.delete(id);
+      setMessage({ type: 'success', text: t('inventory.deleted') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+      await loadAdjustments();
+    } catch (error) {
+      setMessage({ type: 'error', text: t('inventory.failedDelete') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
   };
 
@@ -238,23 +241,29 @@ const Inventory = () => {
       setTransferForm({ product_id: '', from_location: '', to_location: '', quantity: '', transfer_reason: 'other' });
       await loadTransfers();
     } catch (error) {
-      setMessage({ type: 'error', text: error.response?.data?.error || error.response?.data?.message || t('inventory.failedSave') });
+      setMessage({ type: 'error', text: getApiErrorMessage(error, t('inventory.failedSave'), i18n.language) });
       setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
   };
 
   const handleDeleteTransfer = async (id) => {
-    if (window.confirm(t('common.confirmDelete'))) {
-      try {
-        await transferAPI.delete(id);
-        setMessage({ type: 'success', text: t('inventory.deleted') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-        await loadTransfers();
-      } catch (error) {
-        setMessage({ type: 'error', text: t('inventory.failedDelete') });
-        setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-      }
+    try {
+      await transferAPI.delete(id);
+      setMessage({ type: 'success', text: t('inventory.deleted') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+      await loadTransfers();
+    } catch (error) {
+      setMessage({ type: 'error', text: t('inventory.failedDelete') });
+      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
     }
+  };
+
+  const openDeleteConfirm = (deleteAction) => {
+    setConfirmDialog({
+      open: true,
+      message: t('common.confirmDelete'),
+      onConfirm: deleteAction,
+    });
   };
 
   const handleEditTransfer = (transfer) => {
@@ -357,7 +366,7 @@ const Inventory = () => {
                       <div><h4 className="font-bold text-lg">{alert.product_id?.product_name}</h4></div>
                       <div className="flex gap-2">
                         <button onClick={() => handleEditAlert(alert)} className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded"><FiEdit2 size={16} /></button>
-                        <button onClick={() => handleDeleteAlert(alert._id)} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
+                        <button onClick={() => openDeleteConfirm(() => handleDeleteAlert(alert._id))} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
                       </div>
                     </div>
                     <div className="space-y-1 text-sm"><p>{t('inventory.minimumLevel')}: {alert.minimum_level}</p><p>{t('inventory.maximumLevel')}: {alert.maximum_level}</p><p>{t('inventory.reorderQuantity')}: {alert.reorder_quantity}</p></div>
@@ -411,31 +420,56 @@ const Inventory = () => {
               <div className="text-center py-12"><p className="text-gray-600">{t('common.loading')}</p></div>
             ) : (
               <div className="bg-white rounded-lg overflow-hidden shadow-md">
-                <table className="w-full">
-                  <thead className="bg-gray-100 border-b-2 border-gray-200">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.product')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.type')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.quantity')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.reason')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('common.actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {adjustments.length ? adjustments.map((adj) => (
-                      <tr key={adj._id} className="hover:bg-gray-50">
-                        <td className="px-6 py-4 text-sm font-medium">{adj.product_id?.product_name}</td>
-                        <td className="px-6 py-4 text-sm"><span className={`px-3 py-1 rounded text-xs font-bold ${adj.adjustment_type === 'increase' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{t(`inventory.${adj.adjustment_type}`, adj.adjustment_type)}</span></td>
-                        <td className="px-6 py-4 text-sm font-bold">{adj.quantity_changed}</td>
-                        <td className="px-6 py-4 text-sm text-gray-600">{t(`inventory.${adj.reason}`, adj.reason)}</td>
-                        <td className="px-6 py-4 text-sm flex gap-2">
-                          <button onClick={() => handleEditAdjustment(adj)} className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded"><FiEdit2 size={16} /></button>
-                          <button onClick={() => handleDeleteAdjustment(adj._id)} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
-                        </td>
+                <div className="md:hidden p-4 space-y-3">
+                  {adjustments.length ? adjustments.map((adj) => (
+                    <div key={adj._id} className="rounded-lg border border-gray-200 p-3 bg-gray-50">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm text-gray-500">{t('inventory.product')}</p>
+                          <p className="font-semibold text-gray-900">{adj.product_id?.product_name}</p>
+                        </div>
+                        <span className={`px-2 py-1 rounded text-xs font-bold ${adj.adjustment_type === 'increase' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                          {t(`inventory.${adj.adjustment_type}`, adj.adjustment_type)}
+                        </span>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+                        <p><span className="text-gray-500">{t('inventory.quantity')}: </span><span className="font-bold">{adj.quantity_changed}</span></p>
+                        <p><span className="text-gray-500">{t('inventory.reason')}: </span>{t(`inventory.${adj.reason}`, adj.reason)}</p>
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button onClick={() => handleEditAdjustment(adj)} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded text-sm font-semibold">{t('common.edit')}</button>
+                        <button onClick={() => openDeleteConfirm(() => handleDeleteAdjustment(adj._id))} className="flex-1 bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded text-sm font-semibold">{t('common.delete')}</button>
+                      </div>
+                    </div>
+                  )) : <p className="text-center py-8 text-gray-600">{t('inventory.noAdjustments')}</p>}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full min-w-[720px]">
+                    <thead className="bg-gray-100 border-b-2 border-gray-200">
+                      <tr>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.product')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.type')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.quantity')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.reason')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('common.actions')}</th>
                       </tr>
-                    )) : <tr><td colSpan="5" className="px-6 py-12 text-center text-gray-600">{t('inventory.noAdjustments')}</td></tr>}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y">
+                      {adjustments.length ? adjustments.map((adj) => (
+                        <tr key={adj._id} className="hover:bg-gray-50">
+                          <td className="px-6 py-4 text-sm font-medium">{adj.product_id?.product_name}</td>
+                          <td className="px-6 py-4 text-sm"><span className={`px-3 py-1 rounded text-xs font-bold ${adj.adjustment_type === 'increase' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{t(`inventory.${adj.adjustment_type}`, adj.adjustment_type)}</span></td>
+                          <td className="px-6 py-4 text-sm font-bold">{adj.quantity_changed}</td>
+                          <td className="px-6 py-4 text-sm text-gray-600">{t(`inventory.${adj.reason}`, adj.reason)}</td>
+                          <td className="px-6 py-4 text-sm flex gap-2">
+                            <button onClick={() => handleEditAdjustment(adj)} className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded"><FiEdit2 size={16} /></button>
+                            <button onClick={() => openDeleteConfirm(() => handleDeleteAdjustment(adj._id))} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
+                          </td>
+                        </tr>
+                      )) : <tr><td colSpan="5" className="px-6 py-12 text-center text-gray-600">{t('inventory.noAdjustments')}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -494,35 +528,62 @@ const Inventory = () => {
               <div className="text-center py-12"><p className="text-gray-600">{t('common.loading')}</p></div>
             ) : (
               <div className="bg-white rounded-lg overflow-hidden shadow-md">
-                <table className="w-full">
-                  <thead className="bg-gray-100 border-b-2 border-gray-200">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.reference')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.product')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.from')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.to')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.quantity')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.status')}</th>
-                      <th className="px-6 py-3 text-left text-sm font-bold">{t('common.actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {transfers.length ? transfers.map((tr) => (
-                      <tr key={tr._id} className="hover:bg-gray-50">
-                        <td className="px-6 py-4 text-sm font-medium">{tr.reference_number}</td>
-                        <td className="px-6 py-4 text-sm">{tr.product_id?.product_name}</td>
-                        <td className="px-6 py-4 text-sm text-gray-600">{tr.from_location}</td>
-                        <td className="px-6 py-4 text-sm text-gray-600">{tr.to_location}</td>
-                        <td className="px-6 py-4 text-sm font-bold">{tr.quantity}</td>
-                        <td className="px-6 py-4 text-sm"><span className={`px-3 py-1 rounded text-xs font-bold ${getTransferColor(tr.transfer_status)}`}>{t(`inventory.${tr.transfer_status}`, tr.transfer_status)}</span></td>
-                        <td className="px-6 py-4 text-sm flex gap-2">
-                          <button onClick={() => handleEditTransfer(tr)} className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded"><FiEdit2 size={16} /></button>
-                          <button onClick={() => handleDeleteTransfer(tr._id)} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
-                        </td>
+                <div className="md:hidden p-4 space-y-3">
+                  {transfers.length ? transfers.map((tr) => (
+                    <div key={tr._id} className="rounded-lg border border-gray-200 p-3 bg-gray-50">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm text-gray-500">{t('inventory.reference')}</p>
+                          <p className="font-semibold text-gray-900">{tr.reference_number}</p>
+                        </div>
+                        <span className={`px-2 py-1 rounded text-xs font-bold ${getTransferColor(tr.transfer_status)}`}>
+                          {t(`inventory.${tr.transfer_status}`, tr.transfer_status)}
+                        </span>
+                      </div>
+                      <div className="mt-2 space-y-1 text-sm">
+                        <p><span className="text-gray-500">{t('inventory.product')}: </span>{tr.product_id?.product_name}</p>
+                        <p><span className="text-gray-500">{t('inventory.from')}: </span>{tr.from_location}</p>
+                        <p><span className="text-gray-500">{t('inventory.to')}: </span>{tr.to_location}</p>
+                        <p><span className="text-gray-500">{t('inventory.quantity')}: </span><span className="font-bold">{tr.quantity}</span></p>
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button onClick={() => handleEditTransfer(tr)} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded text-sm font-semibold">{t('common.edit')}</button>
+                        <button onClick={() => openDeleteConfirm(() => handleDeleteTransfer(tr._id))} className="flex-1 bg-red-600 hover:bg-red-700 text-white px-3 py-2 rounded text-sm font-semibold">{t('common.delete')}</button>
+                      </div>
+                    </div>
+                  )) : <p className="text-center py-8 text-gray-600">{t('inventory.noTransfers')}</p>}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full min-w-[900px]">
+                    <thead className="bg-gray-100 border-b-2 border-gray-200">
+                      <tr>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.reference')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.product')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.from')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.to')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.quantity')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('inventory.status')}</th>
+                        <th className="px-6 py-3 text-left text-sm font-bold">{t('common.actions')}</th>
                       </tr>
-                    )) : <tr><td colSpan="7" className="px-6 py-12 text-center text-gray-600">{t('inventory.noTransfers')}</td></tr>}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y">
+                      {transfers.length ? transfers.map((tr) => (
+                        <tr key={tr._id} className="hover:bg-gray-50">
+                          <td className="px-6 py-4 text-sm font-medium">{tr.reference_number}</td>
+                          <td className="px-6 py-4 text-sm">{tr.product_id?.product_name}</td>
+                          <td className="px-6 py-4 text-sm text-gray-600">{tr.from_location}</td>
+                          <td className="px-6 py-4 text-sm text-gray-600">{tr.to_location}</td>
+                          <td className="px-6 py-4 text-sm font-bold">{tr.quantity}</td>
+                          <td className="px-6 py-4 text-sm"><span className={`px-3 py-1 rounded text-xs font-bold ${getTransferColor(tr.transfer_status)}`}>{t(`inventory.${tr.transfer_status}`, tr.transfer_status)}</span></td>
+                          <td className="px-6 py-4 text-sm flex gap-2">
+                            <button onClick={() => handleEditTransfer(tr)} className="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded"><FiEdit2 size={16} /></button>
+                            <button onClick={() => openDeleteConfirm(() => handleDeleteTransfer(tr._id))} className="bg-red-600 hover:bg-red-700 text-white p-2 rounded"><FiTrash2 size={16} /></button>
+                          </td>
+                        </tr>
+                      )) : <tr><td colSpan="7" className="px-6 py-12 text-center text-gray-600">{t('inventory.noTransfers')}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -568,6 +629,20 @@ const Inventory = () => {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={t('common.confirmDelete')}
+        message={confirmDialog.message}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={async () => {
+          if (confirmDialog.onConfirm) {
+            await confirmDialog.onConfirm();
+          }
+          setConfirmDialog({ open: false, message: '', onConfirm: null });
+        }}
+        onCancel={() => setConfirmDialog({ open: false, message: '', onConfirm: null })}
+      />
     </div>
   );
 };

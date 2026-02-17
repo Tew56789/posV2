@@ -1,25 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { reportAPI } from '../services/api';
-import { FiArrowLeft, FiDownload, FiFileText, FiTrendingUp, FiPieChart, FiRefreshCw, FiBarChart2, FiAlertTriangle } from 'react-icons/fi';
+import { FiArrowLeft, FiDownload, FiFileText, FiTrendingUp, FiRefreshCw, FiAlertTriangle } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
-import {
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from 'recharts';
-import jsPDF from 'jspdf';
-import Papa from 'papaparse';
-import html2canvas from 'html2canvas';
+import { formatTHB } from '../utils/currency';
+import { buildReportCsvRows } from '../utils/reportsExport';
+import { getApiErrorMessage } from '../utils/errors';
+
+const ReportsCharts = lazy(() => import('../components/ReportsCharts'));
 
 const Reports = () => {
   const [dailyReport, setDailyReport] = useState(null);
@@ -35,10 +24,12 @@ const Reports = () => {
   const { t, i18n } = useTranslation();
 
   const toNumber = (value) => Number(value || 0);
-  const thbSymbol = '\u0E3F';
-  const formatCurrency = (value) => `${thbSymbol}${toNumber(value).toFixed(2)}`;
-  const formatCount = (value) => toNumber(value).toLocaleString();
-  const formatCurrencyExport = (value) => `${thbSymbol}${toNumber(value).toFixed(2)}`;
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
+  const currentYear = new Date().getFullYear();
+  const yearOptions = [currentYear - 3, currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
+  const formatCurrency = (value) => formatTHB(value, locale);
+  const formatCount = (value) => toNumber(value).toLocaleString(locale);
+  const formatCurrencyExport = (value) => formatTHB(value, locale);
   const exportLabels = {
     title: t('reports.title'),
     generatedAt: t('reports.generatedAt'),
@@ -76,7 +67,7 @@ const Reports = () => {
       setProfitReport(profit.data.data || null);
       setInventoryReport(inventory.data.data || null);
     } catch (err) {
-      setError(err.response?.data?.message || t('reports.failedLoadReports'));
+      setError(getApiErrorMessage(err, t('reports.failedLoadReports'), i18n.language));
     } finally {
       setLoading(false);
     }
@@ -100,7 +91,7 @@ const Reports = () => {
         transactions: toNumber(monthlyReport?.totalSales),
       },
     ],
-    [dailyReport, monthlyReport, t, i18n.language]
+    [dailyReport, monthlyReport, t]
   );
 
   const profitChartData = useMemo(() => {
@@ -116,29 +107,21 @@ const Reports = () => {
       { name: t('reports.profit'), value: profit, color: '#34D399' },
       { name: t('reports.cost'), value: Math.max(cost, 0), color: '#93C5FD' },
     ];
-  }, [profitReport, t, i18n.language]);
+  }, [profitReport, t]);
 
-  const handleExportCSV = () => {
-    const rows = [
-      { section: exportLabels.generatedAt, key: 'datetime', value: new Date().toISOString() },
-      { section: exportLabels.dailySales, key: exportLabels.date, value: dailyReport?.date || '-' },
-      { section: exportLabels.dailySales, key: exportLabels.transactions, value: toNumber(dailyReport?.totalSales) },
-      { section: exportLabels.dailySales, key: exportLabels.revenue, value: toNumber(dailyReport?.totalAmount) },
-      { section: exportLabels.dailySales, key: exportLabels.items, value: toNumber(dailyReport?.totalItems) },
-      { section: exportLabels.monthlySales, key: exportLabels.month, value: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}` },
-      { section: exportLabels.monthlySales, key: exportLabels.transactions, value: toNumber(monthlyReport?.totalSales) },
-      { section: exportLabels.monthlySales, key: exportLabels.revenue, value: toNumber(monthlyReport?.totalAmount) },
-      { section: exportLabels.monthlySales, key: exportLabels.items, value: toNumber(monthlyReport?.totalItems) },
-      { section: exportLabels.profitSummary, key: exportLabels.revenue, value: toNumber(profitReport?.totalRevenue) },
-      { section: exportLabels.profitSummary, key: exportLabels.cost, value: toNumber(profitReport?.totalCost) },
-      { section: exportLabels.profitSummary, key: exportLabels.netProfit, value: toNumber(profitReport?.profit) },
-      { section: exportLabels.profitSummary, key: exportLabels.margin, value: profitReport?.profitMargin || '0%' },
-      { section: exportLabels.inventory, key: exportLabels.totalProducts, value: toNumber(inventoryReport?.totalProducts) },
-      { section: exportLabels.inventory, key: exportLabels.inventoryValue, value: toNumber(inventoryReport?.totalValue) },
-      { section: exportLabels.inventory, key: exportLabels.lowStockCount, value: toNumber(inventoryReport?.lowStockProducts?.length) },
-    ];
+  const handleExportCSV = async () => {
+    const { unparse } = await import('papaparse');
+    const rows = buildReportCsvRows({
+      selectedYear,
+      selectedMonth,
+      dailyReport,
+      monthlyReport,
+      profitReport,
+      inventoryReport,
+      locale,
+    });
 
-    const csv = Papa.unparse(rows, { newline: '\r\n' });
+    const csv = unparse(rows, { newline: '\r\n' });
     const bom = '\uFEFF';
     const blob = new Blob([bom, csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -150,6 +133,10 @@ const Reports = () => {
   };
 
   const handleExportPDF = async () => {
+    const [{ default: jsPDF }, { default: html2canvas }] = await Promise.all([
+      import('jspdf'),
+      import('html2canvas'),
+    ]);
     const container = document.createElement('div');
     container.style.position = 'fixed';
     container.style.left = '-10000px';
@@ -161,7 +148,7 @@ const Reports = () => {
     container.style.padding = '24px';
     container.innerHTML = `
       <h1 style="margin:0 0 12px;font-size:24px;">${exportLabels.title}</h1>
-      <p style="margin:0 0 16px;color:#475569;">${exportLabels.generatedAt}: ${new Date().toLocaleString(i18n.language === 'th' ? 'th-TH' : 'en-US')}</p>
+      <p style="margin:0 0 16px;color:#475569;">${exportLabels.generatedAt}: ${new Date().toLocaleString(locale)}</p>
       <h2 style="margin:18px 0 8px;font-size:18px;">${exportLabels.dailySales}</h2>
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
         <tr><td style="padding:6px;border:1px solid #e2e8f0;">${exportLabels.date}</td><td style="padding:6px;border:1px solid #e2e8f0;">${dailyReport?.date || "-"}</td></tr>
@@ -257,7 +244,7 @@ const Reports = () => {
             >
               {[...Array(12)].map((_, i) => (
                 <option key={i} value={i + 1}>
-                  {new Date(2026, i).toLocaleString(i18n.language === 'th' ? 'th-TH' : 'en-US', { month: 'long' })}
+                  {new Date(currentYear, i).toLocaleString(locale, { month: 'long' })}
                 </option>
               ))}
             </select>
@@ -266,7 +253,7 @@ const Reports = () => {
               onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
               className="px-3 py-2 border border-orange-300 rounded-lg text-sm focus:ring-2 focus:ring-orange-400"
             >
-              {[2023, 2024, 2025, 2026].map((year) => (
+              {yearOptions.map((year) => (
                 <option key={year} value={year}>{year}</option>
               ))}
             </select>
@@ -296,51 +283,21 @@ const Reports = () => {
           </div>
         </section>
 
-        <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl border border-orange-200 p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-orange-900 mb-4 flex items-center gap-2">
-              <FiBarChart2 className="text-orange-600" /> {t('reports.revenueOverview')}
-            </h2>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={revenueChartData} barCategoryGap="30%">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="label" />
-                  <YAxis />
-                  <Tooltip formatter={(value) => formatCurrency(value)} />
-                  <Legend />
-                  <Bar dataKey="revenue" fill="#38BDF8" radius={[8, 8, 0, 0]} name={t('reports.revenue')} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-orange-200 p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-orange-900 mb-4 flex items-center gap-2">
-              <FiPieChart className="text-orange-600" /> {t('reports.profitDistribution')}
-            </h2>
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={profitChartData}
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={95}
-                    dataKey="value"
-                    label={({ name, value }) => `${name}: ${formatCurrency(value)}`}
-                  >
-                    {profitChartData.map((entry, idx) => (
-                      <Cell key={`${entry.name}-${idx}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(value) => formatCurrency(value)} />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </section>
+        <Suspense
+          fallback={(
+            <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              <div className="bg-white rounded-xl border border-orange-200 p-5 shadow-sm h-80 animate-pulse" />
+              <div className="bg-white rounded-xl border border-orange-200 p-5 shadow-sm h-80 animate-pulse" />
+            </section>
+          )}
+        >
+          <ReportsCharts
+            t={t}
+            revenueChartData={revenueChartData}
+            profitChartData={profitChartData}
+            formatCurrency={formatCurrency}
+          />
+        </Suspense>
 
         <section className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <div className="bg-white rounded-xl border border-orange-200 p-5 shadow-sm">

@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiX, FiCamera } from 'react-icons/fi';
 import { productAPI } from '../services/api';
+import { getApiErrorMessage } from '../utils/errors';
 
 const ProductForm = ({ product, categories, onSave, onCancel }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [formData, setFormData] = useState({
     product_name: '',
     barcode: '',
@@ -75,7 +76,7 @@ const ProductForm = ({ product, categories, onSave, onCancel }) => {
 
       onSave();
     } catch (err) {
-      setError(err.response?.data?.message || t('products.failedSaveProduct'));
+      setError(getApiErrorMessage(err, t('products.failedSaveProduct'), i18n.language));
     } finally {
       setLoading(false);
     }

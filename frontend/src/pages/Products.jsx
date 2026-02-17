@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { productAPI, categoryAPI } from '../services/api';
@@ -6,6 +6,8 @@ import { FiArrowLeft, FiPlus, FiSearch, FiFilter } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import ProductForm from '../components/ProductForm';
 import ProductCard from '../components/ProductCard';
+import ConfirmDialog from '../components/ConfirmDialog';
+import { getApiErrorMessage } from '../utils/errors';
 
 const Products = () => {
   const [products, setProducts] = useState([]);
@@ -16,12 +18,32 @@ const Products = () => {
   const [showForm, setShowForm] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState({ type: '', text: '' });
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+
+  const fetchData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [productsRes, categoriesRes] = await Promise.all([
+        productAPI.getAll(),
+        categoryAPI.getAll(),
+      ]);
+      setProducts(productsRes.data.data);
+      setCategories(categoriesRes.data.data);
+    } catch (err) {
+      console.error('Failed to load data:', err);
+      setMessage({ type: 'error', text: getApiErrorMessage(err, t('products.failedSaveProduct'), i18n.language) });
+    } finally {
+      setLoading(false);
+    }
+  }, [t, i18n.language]);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   useEffect(() => {
     let filtered = products;
@@ -41,22 +63,6 @@ const Products = () => {
     setFilteredProducts(filtered);
   }, [products, searchTerm, selectedCategory]);
 
-  const fetchData = async () => {
-    try {
-      setLoading(true);
-      const [productsRes, categoriesRes] = await Promise.all([
-        productAPI.getAll(),
-        categoryAPI.getAll(),
-      ]);
-      setProducts(productsRes.data.data);
-      setCategories(categoriesRes.data.data);
-    } catch (err) {
-      console.error('Failed to load data:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // filtering handled in useEffect to satisfy hook deps
 
   const handleEdit = (product) => {
@@ -64,16 +70,23 @@ const Products = () => {
     setShowForm(true);
   };
 
-  const handleDelete = async (id) => {
-    if (window.confirm(t('common.confirmDelete'))) {
-      try {
-        await productAPI.delete(id);
-        alert(t('common.success'));
-        fetchData();
-      } catch (err) {
-        alert(t('products.failedDelete'));
-      }
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    try {
+      await productAPI.delete(pendingDeleteId);
+      setMessage({ type: 'success', text: t('products.deletedSuccess') });
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: t('products.failedDelete') });
+    } finally {
+      setShowDeleteConfirm(false);
+      setPendingDeleteId(null);
     }
+  };
+
+  const handleDelete = (id) => {
+    setPendingDeleteId(id);
+    setShowDeleteConfirm(true);
   };
 
   const handleSave = () => {
@@ -118,6 +131,18 @@ const Products = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-8">
+        {message.text && (
+          <div
+            className={`mb-6 rounded-lg border px-4 py-3 text-sm font-medium ${
+              message.type === 'success'
+                ? 'border-green-200 bg-green-50 text-green-800'
+                : 'border-red-200 bg-red-50 text-red-800'
+            }`}
+          >
+            {message.text}
+          </div>
+        )}
+
         {/* Search & Filter Bar */}
         <div className="bg-white rounded-lg shadow-sm p-4 mb-6 border border-gray-200">
           <div className="flex gap-4">
@@ -189,6 +214,18 @@ const Products = () => {
           onCancel={handleCancel}
         />
       )}
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title={t('common.confirmDelete')}
+        message={t('common.confirmDelete')}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={confirmDelete}
+        onCancel={() => {
+          setShowDeleteConfirm(false);
+          setPendingDeleteId(null);
+        }}
+      />
     </div>
   );
 };

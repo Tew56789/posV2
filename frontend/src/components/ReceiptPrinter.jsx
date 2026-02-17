@@ -2,11 +2,13 @@ import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiPrinter, FiDownload, FiX } from 'react-icons/fi';
 import jsPDF from 'jspdf';
+import { formatTHB } from '../utils/currency';
 
 const ReceiptPrinter = ({ receipt, onClose }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
   const printContentRef = useRef();
-  const formatAmount = (value) => `฿${Number(value || 0).toFixed(2)}`;
+  const formatAmount = (value) => formatTHB(value, locale);
 
   const handlePrint = () => {
     const printWindow = window.open('', '', 'height=600,width=800');

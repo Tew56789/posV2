@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiGift, FiTrendingUp } from 'react-icons/fi';
 import { discountAPI } from '../services/api';
+import { formatTHB } from '../utils/currency';
 
 const DiscountPanel = ({ cartTotal, onDiscountApply }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
   const [couponCode, setCouponCode] = useState('');
   const [discountApplied, setDiscountApplied] = useState(null);
   const [discountAmount, setDiscountAmount] = useState(0);
@@ -103,12 +105,12 @@ const DiscountPanel = ({ cartTotal, onDiscountApply }) => {
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div>
               <p className="text-gray-600">{t('discount.discountAmount')}</p>
-              <p className="text-base font-bold text-red-600">-฿{discountAmount.toFixed(2)}</p>
+              <p className="text-base font-bold text-red-600">-{formatTHB(discountAmount, locale)}</p>
             </div>
             <div>
               <p className="text-gray-600">{t('discount.finalTotal')}</p>
               <p className="text-base font-bold text-green-600">
-                ฿{((Number(cartTotal) || 0) - discountAmount).toFixed(2)}
+                {formatTHB((Number(cartTotal) || 0) - discountAmount, locale)}
               </p>
             </div>
           </div>

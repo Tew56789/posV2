@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { supplierAPI, productAPI, purchaseAPI } from '../services/api';
 import { FiArrowLeft, FiPlus, FiX, FiCheckCircle, FiAlertCircle } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import { formatTHB, THB_SYMBOL } from '../utils/currency';
+import { getApiErrorMessage } from '../utils/errors';
 
 const StockIn = () => {
   const [suppliers, setSuppliers] = useState([]);
@@ -18,13 +20,10 @@ const StockIn = () => {
   const [success, setSuccess] = useState('');
   const [showConfirm, setShowConfirm] = useState(false);
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [suppliersRes, productsRes] = await Promise.all([
         supplierAPI.getAll(),
@@ -35,7 +34,11 @@ const StockIn = () => {
     } catch (err) {
       setError(t('stockIn.failedLoadData'));
     }
-  };
+  }, [t]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const handleAddItem = () => {
     if (!selectedProduct || !quantity || !costPrice) {
@@ -118,7 +121,7 @@ const StockIn = () => {
         navigate('/dashboard');
       }, 2000);
     } catch (err) {
-      setError(err.response?.data?.message || t('stockIn.failedCompletePurchase'));
+      setError(getApiErrorMessage(err, t('stockIn.failedCompletePurchase'), i18n.language));
       setTimeout(() => setError(''), 4000);
     } finally {
       setLoading(false);
@@ -210,7 +213,7 @@ const StockIn = () => {
                       <option value="">{t('stockIn.selectProduct')}</option>
                       {products.map((product) => (
                         <option key={product._id} value={product._id}>
-                          {product.product_name} ({t('stockIn.current')}: {product.stock_quantity}, {t('products.costPrice')}: ฿{product.cost_price.toFixed(2)})
+                          {product.product_name} ({t('stockIn.current')}: {product.stock_quantity}, {t('products.costPrice')}: {formatTHB(product.cost_price, locale)})
                         </option>
                       ))}
                     </select>
@@ -239,7 +242,7 @@ const StockIn = () => {
                         {t('stockIn.costPrice')} <span className="text-red-500">*</span>
                       </label>
                       <div className="flex gap-2">
-                        <span className="px-3 py-2 bg-gray-100 rounded-lg font-semibold text-gray-700">฿</span>
+                        <span className="px-3 py-2 bg-gray-100 rounded-lg font-semibold text-gray-700">{THB_SYMBOL}</span>
                         <input
                           type="number"
                           value={costPrice}
@@ -257,7 +260,7 @@ const StockIn = () => {
                   {quantity && costPrice && (
                     <div className="bg-white p-3 rounded-lg border border-green-200 flex justify-between items-center">
                       <span className="text-sm text-gray-600">{t('stockIn.subtotalForItem')}:</span>
-                      <span className="text-lg font-bold text-green-600">฿{(parseInt(quantity) * parseFloat(costPrice)).toFixed(2)}</span>
+                      <span className="text-lg font-bold text-green-600">{formatTHB(parseInt(quantity) * parseFloat(costPrice), locale)}</span>
                     </div>
                   )}
 
@@ -290,7 +293,7 @@ const StockIn = () => {
                         <div className="flex justify-between items-start mb-2">
                           <div className="flex-1">
                             <p className="font-semibold text-sm text-gray-900">{item.product_name}</p>
-                            <p className="text-xs text-gray-600">{item.quantity} x ฿{item.cost_price.toFixed(2)}</p>
+                            <p className="text-xs text-gray-600">{item.quantity} x {formatTHB(item.cost_price, locale)}</p>
                           </div>
                           <button
                             onClick={() => handleRemoveItem(item.product_id)}
@@ -300,7 +303,7 @@ const StockIn = () => {
                           </button>
                         </div>
                         <div className="flex justify-between items-center text-sm font-bold text-green-600 border-t border-gray-200 pt-2">
-                          {t('common.subtotal')}: ฿{(item.quantity * item.cost_price).toFixed(2)}
+                          {t('common.subtotal')}: {formatTHB(item.quantity * item.cost_price, locale)}
                         </div>
                       </div>
                     ))
@@ -320,7 +323,7 @@ const StockIn = () => {
                   <div className="border-t border-green-200 pt-2 mt-2">
                     <div className="flex justify-between">
                       <span className="text-lg font-bold text-gray-700">{t('stockIn.totalCost')}:</span>
-                      <span className="text-2xl font-bold text-green-600">฿{calculateTotal()}</span>
+                      <span className="text-2xl font-bold text-green-600">{formatTHB(calculateTotal(), locale)}</span>
                     </div>
                   </div>
                 </div>
@@ -342,7 +345,7 @@ const StockIn = () => {
                     <div className="bg-gray-50 p-4 rounded-lg mb-4 space-y-2">
                       <p className="text-sm"><span className="text-gray-600">{t('stockIn.supplier')}:</span> <span className="font-semibold">{suppliers.find(s => s._id === selectedSupplier)?.supplier_name}</span></p>
                       <p className="text-sm"><span className="text-gray-600">{t('stockIn.totalItems')}:</span> <span className="font-semibold">{purchaseItems.length}</span></p>
-                      <p className="text-sm"><span className="text-gray-600">{t('stockIn.totalCost')}:</span> <span className="font-bold text-green-600">฿{calculateTotal()}</span></p>
+                      <p className="text-sm"><span className="text-gray-600">{t('stockIn.totalCost')}:</span> <span className="font-bold text-green-600">{formatTHB(calculateTotal(), locale)}</span></p>
                     </div>
                     <div className="flex gap-3">
                       <button

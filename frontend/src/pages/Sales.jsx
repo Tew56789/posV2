@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { productAPI, saleAPI, receiptAPI } from '../services/api';
@@ -6,6 +6,9 @@ import { FiArrowLeft, FiPlus, FiX, FiSearch } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import DiscountPanel from '../components/DiscountPanel';
 import ReceiptPrinter from '../components/ReceiptPrinter';
+import { formatTHB } from '../utils/currency';
+import { getApiErrorMessage } from '../utils/errors';
+import { getStoredUser } from '../utils/auth';
 
 const Sales = () => {
   const [products, setProducts] = useState([]);
@@ -19,20 +22,21 @@ const Sales = () => {
   const [showReceipt, setShowReceipt] = useState(false);
   const [discountInfo, setDiscountInfo] = useState({ amount: 0, couponId: null });
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
 
-  useEffect(() => {
-    fetchProducts();
-  }, []);
-
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     try {
       const response = await productAPI.getAll();
       setProducts(response.data.data);
     } catch (err) {
       setError(t('sales.failedLoadProducts'));
     }
-  };
+  }, [t]);
+
+  useEffect(() => {
+    fetchProducts();
+  }, [fetchProducts]);
 
   const handleAddToCart = (product) => {
     if (product.stock_quantity <= 0) {
@@ -93,10 +97,6 @@ const Sales = () => {
     }
   };
 
-  const calculateTotal = () => {
-    return cart.reduce((sum, item) => sum + item.selling_price * item.quantity, 0);
-  };
-
   const handleCompleteSale = async () => {
     if (cart.length === 0) {
       setError(t('sales.cartEmpty'));
@@ -105,10 +105,10 @@ const Sales = () => {
 
     setLoading(true);
     try {
-      const cartTotal = calculateTotal();
-      const finalAmount = Math.max(0, cartTotal - (discountInfo.amount || 0));
-      const amountPaid = finalAmount; // In real implementation, ask user for amount paid
-      const changeAmount = amountPaid - finalAmount;
+      const cartTotal = subtotalAmount;
+      const finalAmountValue = Math.max(0, cartTotal - (discountInfo.amount || 0));
+      const amountPaid = finalAmountValue; // In real implementation, ask user for amount paid
+      const changeAmount = amountPaid - finalAmountValue;
 
       const saleItems = cart.map((item) => ({
         product_id: item._id,
@@ -126,7 +126,7 @@ const Sales = () => {
         sale_id: saleResponse.data.data._id,
         total_amount: cartTotal,
         discount_amount: discountInfo.amount,
-        final_amount: finalAmount,
+        final_amount: finalAmountValue,
         payment_method: paymentMethod,
         amount_paid: amountPaid,
         change_amount: changeAmount > 0 ? changeAmount : 0,
@@ -137,7 +137,7 @@ const Sales = () => {
           price: item.selling_price,
           subtotal: item.selling_price * item.quantity,
         })),
-        created_by: localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user'))._id : null,
+        created_by: getStoredUser()?._id || null,
       };
 
       try {
@@ -153,21 +153,24 @@ const Sales = () => {
       setShowReceipt(true);
       fetchProducts();
     } catch (err) {
-      setError(err.response?.data?.message || t('sales.failedCompleteSale'));
+      setError(getApiErrorMessage(err, t('sales.failedCompleteSale'), i18n.language));
     } finally {
       setLoading(false);
     }
   };
 
-  const filteredProducts = products.filter(
-    (p) =>
-      p.product_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.barcode.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredProducts = useMemo(
+    () => products.filter(
+      (p) =>
+        p.product_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        p.barcode.toLowerCase().includes(searchTerm.toLowerCase())
+    ),
+    [products, searchTerm]
   );
-  const cartLineCount = cart.length;
-  const cartQuantityTotal = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotalAmount = calculateTotal();
-  const finalAmount = subtotalAmount - (discountInfo.amount || 0);
+  const cartLineCount = useMemo(() => cart.length, [cart]);
+  const cartQuantityTotal = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
+  const subtotalAmount = useMemo(() => cart.reduce((sum, item) => sum + item.selling_price * item.quantity, 0), [cart]);
+  const finalAmount = useMemo(() => subtotalAmount - (discountInfo.amount || 0), [subtotalAmount, discountInfo.amount]);
 
   return (
     <div className="flex h-screen bg-gray-100">
@@ -260,7 +263,7 @@ const Sales = () => {
                   <div className="flex justify-between items-end mb-4">
                     <div>
                       <p className="text-xs text-gray-600">{t('sales.priceLabel')}</p>
-                      <p className="text-lg font-bold text-blue-600">฿{product.selling_price.toFixed(2)}</p>
+                      <p className="text-lg font-bold text-blue-600">{formatTHB(product.selling_price, locale)}</p>
                     </div>
                     <div className="text-right">
                       <p className="text-xs text-gray-600">{t('products.margin')}</p>
@@ -321,7 +324,7 @@ const Sales = () => {
                 <div className="flex justify-between items-start mb-2">
                   <div className="flex-1">
                     <p className="font-semibold text-gray-900 text-sm truncate">{item.product_name}</p>
-                    <p className="text-xs text-gray-600 mt-1">฿{item.selling_price.toFixed(2)} {t('sales.each')}</p>
+                    <p className="text-xs text-gray-600 mt-1">{formatTHB(item.selling_price, locale)} {t('sales.each')}</p>
                     <p className="text-[11px] text-gray-500 mt-1">{t('products.stock')}: {item.stock_quantity}</p>
                   </div>
                   <button
@@ -362,7 +365,7 @@ const Sales = () => {
                 {/* Subtotal */}
                 <div className="mt-3 pt-3 border-t border-gray-200 flex justify-between items-center">
                   <span className="text-xs text-gray-600">{t('common.subtotal')}:</span>
-                  <p className="font-bold text-blue-600">฿{(item.selling_price * item.quantity).toFixed(2)}</p>
+                  <p className="font-bold text-blue-600">{formatTHB(item.selling_price * item.quantity, locale)}</p>
                 </div>
               </div>
             ))
@@ -400,18 +403,18 @@ const Sales = () => {
           <div className="bg-gradient-to-br from-blue-50 to-indigo-50 p-3 rounded-lg border border-blue-200">
             <p className="text-xs text-gray-600 mb-1 font-medium">{t('common.subtotal')}</p>
               <p className="text-lg font-bold text-blue-600 mb-1.5">
-                ฿{subtotalAmount.toFixed(2)}
+                {formatTHB(subtotalAmount, locale)}
               </p>
             {discountInfo.amount > 0 && (
               <div className="bg-white bg-opacity-60 p-2 rounded mb-1.5">
                 <p className="text-sm text-gray-600">{t('sales.discountApplied')}</p>
-                <p className="text-base font-semibold text-green-600">-฿{discountInfo.amount.toFixed(2)}</p>
+                <p className="text-base font-semibold text-green-600">-{formatTHB(discountInfo.amount, locale)}</p>
               </div>
             )}
             <div className="border-t border-blue-200 pt-1.5 mt-1.5">
               <p className="text-xs text-gray-600 mb-1">{t('discount.finalTotal')}</p>
               <p className="text-2xl font-bold text-blue-700">
-                ฿{finalAmount.toFixed(2)}
+                {formatTHB(finalAmount, locale)}
               </p>
             </div>
           </div>

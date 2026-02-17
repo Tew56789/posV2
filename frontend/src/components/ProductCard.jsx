@@ -1,9 +1,11 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { FiEdit2, FiTrash2, FiImage } from 'react-icons/fi';
+import { formatTHB } from '../utils/currency';
 
 const ProductCard = ({ product, onEdit, onDelete }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language === 'th' ? 'th-TH' : 'en-US';
   const margin = product.cost_price && product.selling_price
     ? (((product.selling_price - product.cost_price) / product.cost_price) * 100).toFixed(2)
     : 0;
@@ -47,11 +49,11 @@ const ProductCard = ({ product, onEdit, onDelete }) => {
         <div className="bg-gray-50 rounded-lg p-2 mb-3 space-y-1">
           <div className="flex justify-between text-xs">
             <span className="text-gray-600">{t('products.cost')}:</span>
-            <span className="font-semibold text-gray-900">฿{Number(product.cost_price).toFixed(2)}</span>
+            <span className="font-semibold text-gray-900">{formatTHB(product.cost_price, locale)}</span>
           </div>
           <div className="flex justify-between text-xs">
             <span className="text-gray-600">{t('products.sell')}:</span>
-            <span className="font-semibold text-green-600">฿{Number(product.selling_price).toFixed(2)}</span>
+            <span className="font-semibold text-green-600">{formatTHB(product.selling_price, locale)}</span>
           </div>
           <div className="flex justify-between text-xs border-t pt-1">
             <span className="text-gray-600">{t('products.stock')}:</span>

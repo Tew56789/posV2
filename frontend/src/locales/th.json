@@ -33,7 +33,10 @@
     "showing": "กำลังแสดง",
     "refresh": "รีเฟรช",
     "select": "เลือก...",
-    "noImage": "ไม่มีรูปภาพ"
+    "noImage": "ไม่มีรูปภาพ",
+    "processingAction": "กำลังดำเนินการ...",
+    "unexpectedError": "เกิดข้อผิดพลาดที่ไม่คาดคิด",
+    "reloadPrompt": "กรุณารีเฟรชหน้าเพื่อใช้งานต่อ"
   },
   "login": {
     "title": "เข้าสู่ระบบ POS",
@@ -168,7 +171,8 @@
     "unitKg": "กก.",
     "unitBox": "กล่อง",
     "unitLiter": "ลิตร",
-    "unitPcs": "ชิ้น"
+    "unitPcs": "ชิ้น",
+    "deletedSuccess": "ลบสินค้าสำเร็จ"
   },
   "reports": {
     "title": "รายงานและการวิเคราะห์",

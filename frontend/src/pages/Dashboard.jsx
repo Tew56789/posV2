@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { FiMenu, FiLogOut, FiShoppingCart, FiUpload, FiSettings, FiBarChart2, FiUsers, FiPackage } from 'react-icons/fi';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import { clearSession, getStoredUser } from '../utils/auth';
 
 const Dashboard = () => {
   const [user, setUser] = useState(null);
@@ -11,17 +12,16 @@ const Dashboard = () => {
   const { t } = useTranslation();
 
   useEffect(() => {
-    const userData = localStorage.getItem('user');
-    if (!userData) {
+    const parsedUser = getStoredUser();
+    if (!parsedUser) {
       navigate('/login');
     } else {
-      setUser(JSON.parse(userData));
+      setUser(parsedUser);
     }
   }, [navigate]);
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    clearSession();
     navigate('/login');
   };
 
