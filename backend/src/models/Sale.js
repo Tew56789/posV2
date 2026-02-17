@@ -1,0 +1,34 @@
+const mongoose = require('mongoose');
+
+const SaleSchema = new mongoose.Schema(
+  {
+    total_amount: {
+      type: Number,
+      required: [true, 'Please provide total amount'],
+      min: 0,
+    },
+    payment_method: {
+      type: String,
+      enum: ['cash', 'card', 'bank_transfer', 'cheque'],
+      default: 'cash',
+    },
+    created_by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'Please provide user who created this sale'],
+    },
+    sale_status: {
+      type: String,
+      enum: ['completed', 'pending', 'returned', 'cancelled'],
+      default: 'completed',
+    },
+  },
+  { timestamps: true }
+);
+
+// Rename createdAt to sale_date in response
+SaleSchema.virtual('sale_date').get(function () {
+  return this.createdAt;
+});
+
+module.exports = mongoose.model('Sale', SaleSchema);

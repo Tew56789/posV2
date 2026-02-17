@@ -1,0 +1,29 @@
+const mongoose = require('mongoose');
+
+const SaleItemSchema = new mongoose.Schema(
+  {
+    sale_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Sale',
+      required: [true, 'Please provide sale'],
+    },
+    product_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Product',
+      required: [true, 'Please provide product'],
+    },
+    quantity: {
+      type: Number,
+      required: [true, 'Please provide quantity'],
+      min: 1,
+    },
+    price: {
+      type: Number,
+      required: [true, 'Please provide price'],
+      min: 0,
+    },
+  },
+  { timestamps: true }
+);
+
+module.exports = mongoose.model('SaleItem', SaleItemSchema);
