@@ -1,38 +1,56 @@
-# Release Notes (2026-02-17)
+﻿# บันทึกการเปลี่ยนแปลงระบบ (Release Notes)
 
-## Summary
-- Hardened backend API contracts, validation, and standardized error responses.
-- Added transaction-safe stock operations for sales, purchases, transfers, and adjustments.
-- Added observability stack: request ID, structured request/error logs, and audit logs.
-- Added security hardening: security headers, global/API rate limiting, auth route limiter, payload size limits.
-- Improved report performance by replacing N+1 patterns with aggregate-driven queries.
-- Improved frontend UX/UI for key flows and strengthened i18n consistency and export reliability.
+**วันที่อ้างอิง:** 17 กุมภาพันธ์ 2026  
+**ขอบเขต:** Backend, Frontend, เอกสาร, และความพร้อมก่อนปล่อยระบบ
+
+## ภาพรวมการเปลี่ยนแปลง
+อัปเดตรอบนี้เน้นการยกระดับเสถียรภาพและความพร้อมใช้งานจริงของระบบ POS ทั้งฝั่งธุรกรรมสต็อก, มาตรฐาน API, ความปลอดภัย, ความสามารถในการตรวจสอบย้อนหลัง (audit/traceability), และการใช้งานหน้าเว็บ
 
 ## Backend
-- New middleware and utilities:
-  - `requestContext`, `requestLogger`, `securityHeaders`, `rateLimit`, `validate`
-  - `apiError`, `logger`, `audit`, `stock`, `transaction`
-- New model:
-  - `AuditLog`
-- Added migration and release scripts:
-  - `npm run migrate:stock-reserved`
-  - `npm run release:check`
-- Added backend test suite (`node --test`) for health, error handler, API errors, and security limiter behavior.
+### 1) API Contract และ Validation
+- เพิ่มมาตรฐาน error response กลาง (`success`, `code`, `message`, `requestId`)
+- เพิ่มชั้น validation สำหรับ endpoint ธุรกรรมหลัก
+- ปรับ error handler ให้รายงานผลสอดคล้องกันทั้งระบบ
+
+### 2) Data Integrity สำหรับสต็อก
+- เพิ่ม utility สำหรับ stock delta แบบ atomic
+- ปรับ flow การขาย/รับเข้า/ปรับสต็อก/โอนสต็อก ให้ใช้ transaction-safe pattern
+- ป้องกันสต็อกติดลบจากการแข่งขันคำสั่ง (race condition)
+
+### 3) Observability และ Audit
+- เพิ่ม `requestId` ทุก request/response
+- เพิ่ม structured request logging และ error logging
+- เพิ่ม `AuditLog` model สำหรับบันทึกการเปลี่ยนแปลงสำคัญ
+
+### 4) Security และ Hardening
+- เพิ่ม security headers
+- เพิ่ม rate limiting (รวมถึง auth route)
+- จำกัดขนาด payload request
+
+### 5) Performance
+- ปรับ report query ให้ลดปัญหา N+1
+- เพิ่ม index ใน model ที่ใช้ query บ่อย
 
 ## Frontend
-- UX/UI refinements across Sales, Inventory, Reports, Products, Customers, and Login flows.
-- Improved receipt PDF handling and report rendering.
-- Improved locale handling and consistency checks.
-- Added frontend utility tests for auth, currency formatting, and report export rows.
+- ปรับ UX/UI ในหน้าหลักหลายจุดให้ใช้งานง่ายขึ้น
+- ปรับการแสดงผลรายงานและกราฟให้อ่านง่าย
+- แก้การส่งออกข้อมูลรายงาน (PDF/CSV) ให้เสถียรขึ้น
+- เพิ่มความสอดคล้องภาษาไทย/อังกฤษทั้งระบบ
 
-## Verification
-- Backend tests: pass.
-- Frontend tests: pass.
-- Frontend production build: pass.
-- Migration `stock_reserved`: completed.
+## Testing และ Release Readiness
+- เพิ่ม backend test suites สำหรับ health/error/security
+- frontend tests ผ่าน
+- frontend production build ผ่าน
+- release check script ผ่าน
+- migration `stock_reserved` ผ่าน
 
-## Manual Post-Deploy Checks
-- Validate auth login/rate limit behavior.
-- Run sale/purchase/transfer/adjustment flows and verify stock + audit logs.
-- Validate reports (daily/monthly/profit/inventory) and export outputs.
-- Validate TH/EN switch on key pages.
+## เอกสารและสคริปต์ที่เพิ่ม/ปรับ
+- `backend/RELEASE_CHECKLIST.md`
+- `backend/.env.example`
+- `backend/src/scripts/release-check.js`
+- `backend/src/scripts/migrate-stock-reserved.js`
+
+## หมายเหตุสำหรับการปล่อยระบบจริง
+- ตรวจค่า environment production ให้ครบ
+- รัน migration ทุก environment ที่เกี่ยวข้อง
+- ทำ smoke test หลัง deploy รอบสุดท้าย
