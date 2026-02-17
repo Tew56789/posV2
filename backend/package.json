@@ -5,7 +5,11 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "test": "node --test \"src/tests/**/*.test.js\"",
+    "test:watch": "node --test --watch \"src/tests/**/*.test.js\"",
+    "release:check": "node src/scripts/release-check.js",
+    "migrate:stock-reserved": "node src/scripts/migrate-stock-reserved.js"
   },
   "keywords": [
     "pos",
