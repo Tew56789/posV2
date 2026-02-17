@@ -1,76 +1,97 @@
 const Sale = require('../models/Sale');
 const SaleItem = require('../models/SaleItem');
-const Product = require('../models/Product');
+const { createError } = require('../utils/apiError');
+const { applyStockDelta, getProductsMap } = require('../utils/stock');
+const { runInTransaction } = require('../utils/transaction');
+const { recordAudit } = require('../utils/audit');
 
 // @route   POST /api/sales
 // @access  PRIVATE
 exports.createSale = async (req, res, next) => {
   try {
-    const { items, payment_method } = req.body;
+    const { sale, persistedItems } = await runInTransaction(async (session) => {
+      const { items, payment_method } = req.body;
 
-    if (!items || items.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide at least one item',
-      });
-    }
+      const productIds = items.map((item) => item.product_id);
+      const { map: productMap, uniqueIds } = await getProductsMap(productIds, session);
+      if (productMap.size !== uniqueIds.length) {
+        throw createError(404, 'One or more products were not found', 'PRODUCT_NOT_FOUND');
+      }
 
-    // Validate stock and calculate total
-    let total_amount = 0;
-    for (let item of items) {
-      const product = await Product.findById(item.product_id);
+      let totalAmount = 0;
+      const saleItemsPayload = [];
 
-      if (!product) {
-        return res.status(404).json({
-          success: false,
-          message: `Product ${item.product_id} not found`,
+      for (const rawItem of items) {
+        const quantity = Number(rawItem.quantity);
+        const price = Number(rawItem.price);
+        const productId = String(rawItem.product_id);
+        const product = productMap.get(productId);
+
+        if (!product) {
+          throw createError(404, `Product ${productId} not found`, 'PRODUCT_NOT_FOUND');
+        }
+
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          throw createError(400, 'Item quantity must be greater than 0', 'INVALID_QUANTITY');
+        }
+
+        if (!Number.isFinite(price) || price < 0) {
+          throw createError(400, 'Item price must be 0 or greater', 'INVALID_PRICE');
+        }
+
+        await applyStockDelta({
+          productId,
+          delta: -quantity,
+          session,
+        });
+
+        totalAmount += price * quantity;
+        saleItemsPayload.push({
+          product_id: rawItem.product_id,
+          quantity,
+          price,
         });
       }
 
-      if (product.stock_quantity < item.quantity) {
-        return res.status(400).json({
-          success: false,
-          message: `Insufficient stock for product: ${product.product_name}`,
-        });
-      }
-
-      total_amount += item.price * item.quantity;
-    }
-
-    // Create sale
-    const sale = await Sale.create({
-      total_amount,
-      payment_method: payment_method || 'cash',
-      created_by: req.user.id,
-      sale_status: 'completed',
-    });
-
-    // Create sale items and decrease stock
-    for (let item of items) {
-      await SaleItem.create({
-        sale_id: sale._id,
-        product_id: item.product_id,
-        quantity: item.quantity,
-        price: item.price,
-      });
-
-      // Decrease product stock
-      await Product.findByIdAndUpdate(
-        item.product_id,
-        { $inc: { stock_quantity: -item.quantity } },
-        { new: true }
+      const createdSales = await Sale.create(
+        [
+          {
+            total_amount: totalAmount,
+            payment_method: payment_method || 'cash',
+            created_by: req.user.id,
+            sale_status: 'completed',
+          },
+        ],
+        session ? { session } : {}
       );
-    }
+      const sale = createdSales[0];
 
-    const saleWithItems = await Sale.findById(sale._id).populate('created_by');
-    const saleItems = await SaleItem.find({ sale_id: sale._id }).populate('product_id');
+      const saleItems = saleItemsPayload.map((item) => ({
+        sale_id: sale._id,
+        ...item,
+      }));
+
+      await SaleItem.insertMany(saleItems, session ? { session } : {});
+      const persistedItems = await SaleItem.find({ sale_id: sale._id }).populate('product_id');
+      return { sale, persistedItems };
+    });
 
     res.status(201).json({
       success: true,
       message: 'Sale completed successfully',
       data: {
         ...sale.toObject(),
-        items: saleItems,
+        items: persistedItems,
+      },
+    });
+
+    await recordAudit(req, {
+      action: 'sale.create',
+      entityType: 'sale',
+      entityId: sale._id,
+      metadata: {
+        totalAmount: sale.total_amount,
+        itemCount: persistedItems.length,
       },
     });
   } catch (error) {
@@ -83,7 +104,7 @@ exports.createSale = async (req, res, next) => {
 exports.getSales = async (req, res, next) => {
   try {
     const { startDate, endDate } = req.query;
-    let query = {};
+    const query = {};
 
     if (startDate && endDate) {
       query.createdAt = {
@@ -113,10 +134,7 @@ exports.getSale = async (req, res, next) => {
     const sale = await Sale.findById(req.params.id).populate('created_by');
 
     if (!sale) {
-      return res.status(404).json({
-        success: false,
-        message: 'Sale not found',
-      });
+      throw createError(404, 'Sale not found', 'SALE_NOT_FOUND');
     }
 
     const items = await SaleItem.find({ sale_id: sale._id }).populate('product_id');

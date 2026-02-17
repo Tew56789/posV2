@@ -26,4 +26,7 @@ const SaleItemSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+SaleItemSchema.index({ sale_id: 1 });
+SaleItemSchema.index({ product_id: 1, createdAt: -1 });
+
 module.exports = mongoose.model('SaleItem', SaleItemSchema);

@@ -30,6 +30,10 @@ const stockTransferSchema = new mongoose.Schema(
       enum: ['pending', 'in_transit', 'completed', 'cancelled'],
       default: 'pending',
     },
+    stock_reserved: {
+      type: Boolean,
+      default: false,
+    },
     initiated_by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

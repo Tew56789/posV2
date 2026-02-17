@@ -50,4 +50,7 @@ const ProductSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+ProductSchema.index({ stock_quantity: 1 });
+ProductSchema.index({ category_id: 1, product_name: 1 });
+
 module.exports = mongoose.model('Product', ProductSchema);

@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { createError } = require('../utils/apiError');
 
 exports.protect = async (req, res, next) => {
   try {
@@ -12,7 +13,7 @@ exports.protect = async (req, res, next) => {
 
     // Verify token exists
     if (!token) {
-      return res.status(401).json({ success: false, message: 'Not authorized to access this route' });
+      throw createError(401, 'Not authorized to access this route', 'UNAUTHORIZED');
     }
 
     // Verify token
@@ -21,13 +22,16 @@ exports.protect = async (req, res, next) => {
     const user = await User.findById(decoded.id);
     
     if (!user) {
-      return res.status(404).json({ success: false, message: 'No user found with this id' });
+      throw createError(404, 'No user found with this id', 'USER_NOT_FOUND');
     }
 
     req.user = user;
-    next();
+    return next();
   } catch (error) {
-    return res.status(401).json({ success: false, message: 'Not authorized to access this route' });
+    if (error && error.statusCode) {
+      return next(error);
+    }
+    return next(createError(401, 'Not authorized to access this route', 'UNAUTHORIZED'));
   }
 };
 
@@ -35,8 +39,10 @@ exports.protect = async (req, res, next) => {
 exports.authorize = (...roles) => {
   return (req, res, next) => {
     if (!roles.includes(req.user.role)) {
-      return res.status(403).json({ success: false, message: 'User role is not authorized to access this route' });
+      return next(
+        createError(403, 'User role is not authorized to access this route', 'FORBIDDEN')
+      );
     }
-    next();
+    return next();
   };
 };

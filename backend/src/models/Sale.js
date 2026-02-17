@@ -31,4 +31,7 @@ SaleSchema.virtual('sale_date').get(function () {
   return this.createdAt;
 });
 
+SaleSchema.index({ sale_status: 1, createdAt: -1 });
+SaleSchema.index({ created_by: 1, createdAt: -1 });
+
 module.exports = mongoose.model('Sale', SaleSchema);

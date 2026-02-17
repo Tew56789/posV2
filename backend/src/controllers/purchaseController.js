@@ -1,63 +1,105 @@
 const Purchase = require('../models/Purchase');
 const PurchaseItem = require('../models/PurchaseItem');
-const Product = require('../models/Product');
+const Supplier = require('../models/Supplier');
+const { createError } = require('../utils/apiError');
+const { applyStockDelta, getProductsMap } = require('../utils/stock');
+const { runInTransaction } = require('../utils/transaction');
+const { recordAudit } = require('../utils/audit');
 
 // @route   POST /api/purchases
 // @access  PRIVATE/ADMIN
 exports.createPurchase = async (req, res, next) => {
   try {
-    const { supplier_id, items } = req.body;
+    const { purchase, persistedItems } = await runInTransaction(async (session) => {
+      const { supplier_id, items } = req.body;
 
-    if (!supplier_id || !items || items.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide supplier and at least one item',
-      });
-    }
+      let supplierQuery = Supplier.findById(supplier_id);
+      if (session) supplierQuery = supplierQuery.session(session);
+      const supplier = await supplierQuery;
+      if (!supplier) {
+        throw createError(404, 'Supplier not found', 'SUPPLIER_NOT_FOUND');
+      }
 
-    // Calculate total cost
-    let total_cost = 0;
-    for (let item of items) {
-      total_cost += item.cost_price * item.quantity;
-    }
+      const productIds = items.map((item) => item.product_id);
+      const { map: productMap, uniqueIds } = await getProductsMap(productIds, session);
+      if (productMap.size !== uniqueIds.length) {
+        throw createError(404, 'One or more products were not found', 'PRODUCT_NOT_FOUND');
+      }
 
-    // Create purchase
-    const purchase = await Purchase.create({
-      supplier_id,
-      total_cost,
-      created_by: req.user.id,
-      purchase_status: 'completed',
-    });
+      let totalCost = 0;
+      const purchaseItemsPayload = [];
 
-    // Create purchase items and update product stock
-    for (let item of items) {
-      await PurchaseItem.create({
-        purchase_id: purchase._id,
-        product_id: item.product_id,
-        quantity: item.quantity,
-        cost_price: item.cost_price,
-      });
+      for (const rawItem of items) {
+        const quantity = Number(rawItem.quantity);
+        const costPrice = Number(rawItem.cost_price);
+        const productId = String(rawItem.product_id);
 
-      // Increase product stock
-      await Product.findByIdAndUpdate(
-        item.product_id,
-        { $inc: { stock_quantity: item.quantity } },
-        { new: true }
+        if (!productMap.get(productId)) {
+          throw createError(404, `Product ${productId} not found`, 'PRODUCT_NOT_FOUND');
+        }
+
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          throw createError(400, 'Item quantity must be greater than 0', 'INVALID_QUANTITY');
+        }
+
+        if (!Number.isFinite(costPrice) || costPrice < 0) {
+          throw createError(400, 'Cost price must be 0 or greater', 'INVALID_COST_PRICE');
+        }
+
+        await applyStockDelta({
+          productId,
+          delta: quantity,
+          session,
+        });
+
+        totalCost += costPrice * quantity;
+        purchaseItemsPayload.push({
+          product_id: rawItem.product_id,
+          quantity,
+          cost_price: costPrice,
+        });
+      }
+
+      const createdPurchases = await Purchase.create(
+        [
+          {
+            supplier_id,
+            total_cost: totalCost,
+            created_by: req.user.id,
+            purchase_status: 'completed',
+          },
+        ],
+        session ? { session } : {}
       );
-    }
+      const purchase = createdPurchases[0];
 
-    const purchaseWithItems = await Purchase.findById(purchase._id)
-      .populate('supplier_id')
-      .populate('created_by');
+      const purchaseItems = purchaseItemsPayload.map((item) => ({
+        purchase_id: purchase._id,
+        ...item,
+      }));
 
-    const purchaseItems = await PurchaseItem.find({ purchase_id: purchase._id }).populate('product_id');
+      await PurchaseItem.insertMany(purchaseItems, session ? { session } : {});
+      const persistedItems = await PurchaseItem.find({ purchase_id: purchase._id }).populate('product_id');
+      return { purchase, persistedItems };
+    });
 
     res.status(201).json({
       success: true,
       message: 'Purchase created successfully',
       data: {
         ...purchase.toObject(),
-        items: purchaseItems,
+        items: persistedItems,
+      },
+    });
+
+    await recordAudit(req, {
+      action: 'purchase.create',
+      entityType: 'purchase',
+      entityId: purchase._id,
+      metadata: {
+        supplierId: purchase.supplier_id,
+        totalCost: purchase.total_cost,
+        itemCount: persistedItems.length,
       },
     });
   } catch (error) {
@@ -93,10 +135,7 @@ exports.getPurchase = async (req, res, next) => {
       .populate('created_by');
 
     if (!purchase) {
-      return res.status(404).json({
-        success: false,
-        message: 'Purchase not found',
-      });
+      throw createError(404, 'Purchase not found', 'PURCHASE_NOT_FOUND');
     }
 
     const items = await PurchaseItem.find({ purchase_id: purchase._id }).populate('product_id');

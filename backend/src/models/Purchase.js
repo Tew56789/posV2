@@ -31,4 +31,7 @@ PurchaseSchema.virtual('purchase_date').get(function () {
   return this.createdAt;
 });
 
+PurchaseSchema.index({ purchase_status: 1, createdAt: -1 });
+PurchaseSchema.index({ supplier_id: 1, createdAt: -1 });
+
 module.exports = mongoose.model('Purchase', PurchaseSchema);

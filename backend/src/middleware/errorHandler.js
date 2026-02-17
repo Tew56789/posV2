@@ -1,40 +1,48 @@
 // Global error handling middleware
+const logger = require('../utils/logger');
+
 const errorHandler = (err, req, res, next) => {
-  console.error('Error:', err.message);
+  logger.error('request_failed', err, {
+    requestId: req.requestId || null,
+    method: req.method,
+    path: req.originalUrl || req.url,
+  });
+
+  const sendError = (statusCode, message, code = 'INTERNAL_SERVER_ERROR', details = null) =>
+    res.status(statusCode).json({
+      success: false,
+      code,
+      message,
+      requestId: req.requestId || null,
+      ...(details ? { details } : {}),
+    });
 
   // Mongoose bad ObjectId
   if (err.name === 'CastError') {
-    return res.status(400).json({
-      success: false,
-      message: `Invalid ID format: ${err.message}`,
-    });
+    return sendError(400, `Invalid ID format: ${err.message}`, 'INVALID_ID');
   }
 
   // Mongoose duplicate key
   if (err.code === 11000) {
     const field = Object.keys(err.keyPattern)[0];
-    return res.status(400).json({
-      success: false,
-      message: `${field} already exists`,
-    });
+    return sendError(400, `${field} already exists`, 'DUPLICATE_KEY');
   }
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {
-    const message = Object.values(err.errors)
+    const details = Object.values(err.errors)
       .map((val) => val.message)
-      .join(', ');
-    return res.status(400).json({
-      success: false,
-      message,
-    });
+      .filter(Boolean);
+    return sendError(400, details.join(', '), 'VALIDATION_ERROR', details);
   }
 
   // Default error
-  res.status(err.statusCode || 500).json({
-    success: false,
-    message: err.message || 'Server Error',
-  });
+  return sendError(
+    err.statusCode || 500,
+    err.message || 'Server Error',
+    err.code || 'INTERNAL_SERVER_ERROR',
+    err.details || null
+  );
 };
 
 module.exports = errorHandler;

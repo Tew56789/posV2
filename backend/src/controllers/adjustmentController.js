@@ -1,12 +1,28 @@
 const StockAdjustment = require('../models/StockAdjustment');
 const Product = require('../models/Product');
 const StockAlert = require('../models/StockAlert');
+const { createError } = require('../utils/apiError');
+const { applyStockDelta } = require('../utils/stock');
+const { runInTransaction } = require('../utils/transaction');
+const { recordAudit } = require('../utils/audit');
 
-const updateAlertStatusForProduct = async (productId) => {
-  const [alert, product] = await Promise.all([
-    StockAlert.findOne({ product_id: productId }),
-    Product.findById(productId),
-  ]);
+const toSignedDelta = (type, quantity) => {
+  const normalized = Number(quantity);
+  if (!Number.isFinite(normalized) || normalized <= 0) {
+    throw createError(400, 'Quantity must be greater than 0', 'INVALID_QUANTITY');
+  }
+  return type === 'decrease' ? -normalized : normalized;
+};
+
+const updateAlertStatusForProduct = async (productId, session = null) => {
+  let alertQuery = StockAlert.findOne({ product_id: productId });
+  let productQuery = Product.findById(productId);
+  if (session) {
+    alertQuery = alertQuery.session(session);
+    productQuery = productQuery.session(session);
+  }
+
+  const [alert, product] = await Promise.all([alertQuery, productQuery]);
 
   if (!alert || !product) return;
 
@@ -21,17 +37,17 @@ const updateAlertStatusForProduct = async (productId) => {
 
   if (newStatus !== alert.alert_status) {
     alert.alert_status = newStatus;
-    await alert.save();
+    await alert.save({ session });
   }
 };
 
 // @desc    Get stock adjustments
 // @route   GET /api/inventory/adjustments
 // @access  Private
-exports.getStockAdjustments = async (req, res) => {
+exports.getStockAdjustments = async (req, res, next) => {
   try {
     const { product_id, adjustment_type, reason, date_from, date_to } = req.query;
-    let query = {};
+    const query = {};
 
     if (product_id) query.product_id = product_id;
     if (adjustment_type) query.adjustment_type = adjustment_type;
@@ -54,127 +70,111 @@ exports.getStockAdjustments = async (req, res) => {
       data: adjustments,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
-    });
+    next(error);
   }
 };
 
 // @desc    Create stock adjustment
 // @route   POST /api/inventory/adjustments
-// @access  Private
-exports.createStockAdjustment = async (req, res) => {
+// @access  Private/Admin
+exports.createStockAdjustment = async (req, res, next) => {
   try {
-    const { product_id, adjustment_type, quantity_changed, reason, description } = req.body;
-    const userId = req.user ? req.user._id : req.body.adjusted_by;
+    const adjustment = await runInTransaction(async (session) => {
+      const { product_id, adjustment_type, quantity_changed, reason, description } = req.body;
+      const userId = req.user?._id;
 
-    // Get product
-    const product = await Product.findById(product_id);
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        error: 'Product not found',
+      let productQuery = Product.findById(product_id);
+      if (session) productQuery = productQuery.session(session);
+      const product = await productQuery;
+      if (!product) {
+        throw createError(404, 'Product not found', 'PRODUCT_NOT_FOUND');
+      }
+
+      const delta = toSignedDelta(adjustment_type, quantity_changed);
+      const { previousQuantity, newQuantity } = await applyStockDelta({
+        productId: product_id,
+        delta,
+        session,
       });
-    }
 
-    const previousQuantity = product.stock_quantity;
-    let newQuantity = previousQuantity;
+      const created = await StockAdjustment.create(
+        [
+          {
+            product_id,
+            adjustment_type,
+            quantity_changed: delta,
+            previous_quantity: previousQuantity,
+            new_quantity: newQuantity,
+            reason,
+            description: description || '',
+            adjusted_by: userId,
+            cost_impact: Math.abs(delta) * (product.cost_price || 0),
+          },
+        ],
+        session ? { session } : {}
+      );
 
-    if (adjustment_type === 'increase') {
-      newQuantity = previousQuantity + quantity_changed;
-    } else if (adjustment_type === 'decrease') {
-      newQuantity = previousQuantity - quantity_changed;
-      if (newQuantity < 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Cannot reduce stock below 0',
-        });
-      }
-    }
-
-    // Calculate cost impact
-    const costImpact = (quantity_changed * product.cost_price) || 0;
-
-    // Create adjustment record
-    const adjustment = await StockAdjustment.create({
-      product_id,
-      adjustment_type,
-      quantity_changed: adjustment_type === 'decrease' ? -quantity_changed : quantity_changed,
-      previous_quantity: previousQuantity,
-      new_quantity: newQuantity,
-      reason,
-      description: description || '',
-      ...(userId ? { adjusted_by: userId } : {}),
-      cost_impact: costImpact,
+      await updateAlertStatusForProduct(product_id, session);
+      return created[0];
     });
-
-    // Update product stock
-    product.stock_quantity = newQuantity;
-    await product.save();
-
-    // Check and update alerts
-    const alert = await StockAlert.findOne({ product_id });
-    if (alert) {
-      let newStatus = 'normal';
-      if (newQuantity <= alert.minimum_level * 0.5) {
-        newStatus = 'critical';
-      } else if (newQuantity <= alert.minimum_level) {
-        newStatus = 'warning';
-      } else if (newQuantity > alert.maximum_level) {
-        newStatus = 'overstock';
-      }
-
-      if (newStatus !== alert.alert_status) {
-        alert.alert_status = newStatus;
-        await alert.save();
-      }
-    }
 
     res.status(201).json({
       success: true,
       data: adjustment,
     });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
+
+    await recordAudit(req, {
+      action: 'stock_adjustment.create',
+      entityType: 'stock_adjustment',
+      entityId: adjustment._id,
+      metadata: {
+        productId: adjustment.product_id,
+        quantityChanged: adjustment.quantity_changed,
+        reason: adjustment.reason,
+      },
     });
+  } catch (error) {
+    next(error);
   }
 };
 
 // @desc    Get stock adjustment by ID
 // @route   GET /api/inventory/adjustments/:id
 // @access  Private
-exports.getStockAdjustment = async (req, res) => {
+exports.getStockAdjustment = async (req, res, next) => {
   try {
     const adjustment = await StockAdjustment.findById(req.params.id)
       .populate('product_id')
       .populate('adjusted_by', 'name');
 
     if (!adjustment) {
-      return res.status(404).json({
-        success: false,
-        error: 'Stock adjustment not found',
-      });
+      throw createError(404, 'Stock adjustment not found', 'ADJUSTMENT_NOT_FOUND');
     }
 
     res.status(200).json({
       success: true,
       data: adjustment,
     });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
+
+    await recordAudit(req, {
+      action: 'stock_adjustment.update',
+      entityType: 'stock_adjustment',
+      entityId: adjustment._id,
+      metadata: {
+        productId: adjustment.product_id,
+        quantityChanged: adjustment.quantity_changed,
+        reason: adjustment.reason,
+      },
     });
+  } catch (error) {
+    next(error);
   }
 };
 
 // @desc    Get stock adjustment history for product
 // @route   GET /api/inventory/adjustments/product/:product_id
 // @access  Private
-exports.getProductAdjustmentHistory = async (req, res) => {
+exports.getProductAdjustmentHistory = async (req, res, next) => {
   try {
     const adjustments = await StockAdjustment.find({ product_id: req.params.product_id })
       .populate('adjusted_by', 'name')
@@ -186,20 +186,17 @@ exports.getProductAdjustmentHistory = async (req, res) => {
       data: adjustments,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
-    });
+    next(error);
   }
 };
 
 // @desc    Get stock adjustment statistics
 // @route   GET /api/inventory/adjustments/stats/:period
 // @access  Private
-exports.getAdjustmentStats = async (req, res) => {
+exports.getAdjustmentStats = async (req, res, next) => {
   try {
     const { period } = req.params; // day, week, month, year
-    let dateFilter = new Date();
+    const dateFilter = new Date();
 
     if (period === 'day') {
       dateFilter.setHours(0, 0, 0, 0);
@@ -233,145 +230,112 @@ exports.getAdjustmentStats = async (req, res) => {
       data: stats,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
-    });
+    next(error);
   }
 };
 
 // @desc    Update stock adjustment
 // @route   PUT /api/inventory/adjustments/:id
-// @access  Private
-exports.updateStockAdjustment = async (req, res) => {
+// @access  Private/Admin
+exports.updateStockAdjustment = async (req, res, next) => {
   try {
-    const {
-      product_id,
-      adjustment_type,
-      quantity_changed,
-      reason,
-      description,
-    } = req.body;
-
-    const adjustment = await StockAdjustment.findById(req.params.id);
-    if (!adjustment) {
-      return res.status(404).json({
-        success: false,
-        error: 'Stock adjustment not found',
-      });
-    }
-
-    const oldProduct = await Product.findById(adjustment.product_id);
-    if (!oldProduct) {
-      return res.status(404).json({
-        success: false,
-        error: 'Original product not found',
-      });
-    }
-
-    // Revert previous adjustment effect
-    oldProduct.stock_quantity = adjustment.previous_quantity;
-    await oldProduct.save();
-
-    const targetProductId = product_id || adjustment.product_id;
-    const targetProduct = await Product.findById(targetProductId);
-    if (!targetProduct) {
-      return res.status(404).json({
-        success: false,
-        error: 'Target product not found',
-      });
-    }
-
-    const normalizedType = adjustment_type || adjustment.adjustment_type;
-    const rawQty = quantity_changed !== undefined
-      ? Number(quantity_changed)
-      : Math.abs(adjustment.quantity_changed);
-    const normalizedQty = Math.abs(rawQty);
-
-    if (!Number.isFinite(normalizedQty) || normalizedQty <= 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'Quantity must be greater than 0',
-      });
-    }
-
-    const previousQuantity = targetProduct.stock_quantity;
-    let newQuantity = previousQuantity;
-
-    if (normalizedType === 'increase') {
-      newQuantity = previousQuantity + normalizedQty;
-    } else if (normalizedType === 'decrease') {
-      newQuantity = previousQuantity - normalizedQty;
-      if (newQuantity < 0) {
-        return res.status(400).json({
-          success: false,
-          error: 'Cannot reduce stock below 0',
-        });
+    const adjustment = await runInTransaction(async (session) => {
+      const { product_id, adjustment_type, quantity_changed, reason, description } = req.body;
+      let adjustmentQuery = StockAdjustment.findById(req.params.id);
+      if (session) adjustmentQuery = adjustmentQuery.session(session);
+      const adjustment = await adjustmentQuery;
+      if (!adjustment) {
+        throw createError(404, 'Stock adjustment not found', 'ADJUSTMENT_NOT_FOUND');
       }
-    }
+      const oldProductId = String(adjustment.product_id);
 
-    adjustment.product_id = targetProductId;
-    adjustment.adjustment_type = normalizedType;
-    adjustment.quantity_changed = normalizedType === 'decrease' ? -normalizedQty : normalizedQty;
-    adjustment.previous_quantity = previousQuantity;
-    adjustment.new_quantity = newQuantity;
-    adjustment.reason = reason || adjustment.reason;
-    adjustment.description = description !== undefined ? description : adjustment.description;
-    adjustment.adjusted_by = req.user ? req.user._id : adjustment.adjusted_by;
-    adjustment.cost_impact = normalizedQty * (targetProduct.cost_price || 0);
-    await adjustment.save();
+      const targetType = adjustment_type || adjustment.adjustment_type;
+      const targetQty = quantity_changed !== undefined ? quantity_changed : Math.abs(adjustment.quantity_changed);
+      const targetDelta = toSignedDelta(targetType, targetQty);
+      const targetProductId = product_id || adjustment.product_id;
 
-    targetProduct.stock_quantity = newQuantity;
-    await targetProduct.save();
+      let targetProductQuery = Product.findById(targetProductId);
+      if (session) targetProductQuery = targetProductQuery.session(session);
+      const targetProduct = await targetProductQuery;
+      if (!targetProduct) {
+        throw createError(404, 'Target product not found', 'PRODUCT_NOT_FOUND');
+      }
 
-    await updateAlertStatusForProduct(oldProduct._id);
-    if (String(oldProduct._id) !== String(targetProduct._id)) {
-      await updateAlertStatusForProduct(targetProduct._id);
-    }
+      await applyStockDelta({
+        productId: adjustment.product_id,
+        delta: -adjustment.quantity_changed,
+        session,
+      });
+
+      const { previousQuantity, newQuantity } = await applyStockDelta({
+        productId: targetProductId,
+        delta: targetDelta,
+        session,
+      });
+
+      adjustment.product_id = targetProductId;
+      adjustment.adjustment_type = targetType;
+      adjustment.quantity_changed = targetDelta;
+      adjustment.previous_quantity = previousQuantity;
+      adjustment.new_quantity = newQuantity;
+      adjustment.reason = reason || adjustment.reason;
+      adjustment.description = description !== undefined ? description : adjustment.description;
+      adjustment.adjusted_by = req.user?._id || adjustment.adjusted_by;
+      adjustment.cost_impact = Math.abs(targetDelta) * (targetProduct.cost_price || 0);
+      await adjustment.save(session ? { session } : {});
+
+      await updateAlertStatusForProduct(oldProductId, session);
+      if (oldProductId !== String(targetProductId)) {
+        await updateAlertStatusForProduct(targetProductId, session);
+      }
+      return adjustment;
+    });
 
     res.status(200).json({
       success: true,
       data: adjustment,
     });
   } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
-    });
+    next(error);
   }
 };
 
 // @desc    Delete stock adjustment
 // @route   DELETE /api/inventory/adjustments/:id
-// @access  Private
-exports.deleteStockAdjustment = async (req, res) => {
+// @access  Private/Admin
+exports.deleteStockAdjustment = async (req, res, next) => {
   try {
-    const adjustment = await StockAdjustment.findById(req.params.id);
-    if (!adjustment) {
-      return res.status(404).json({
-        success: false,
-        error: 'Stock adjustment not found',
+    await runInTransaction(async (session) => {
+      let adjustmentQuery = StockAdjustment.findById(req.params.id);
+      if (session) adjustmentQuery = adjustmentQuery.session(session);
+      const adjustment = await adjustmentQuery;
+      if (!adjustment) {
+        throw createError(404, 'Stock adjustment not found', 'ADJUSTMENT_NOT_FOUND');
+      }
+
+      await applyStockDelta({
+        productId: adjustment.product_id,
+        delta: -adjustment.quantity_changed,
+        session,
       });
-    }
 
-    const product = await Product.findById(adjustment.product_id);
-    if (product) {
-      // Revert stock to state before this adjustment record.
-      product.stock_quantity = adjustment.previous_quantity;
-      await product.save();
-      await updateAlertStatusForProduct(product._id);
-    }
-
-    await StockAdjustment.findByIdAndDelete(req.params.id);
+      let deleteQuery = StockAdjustment.deleteOne({ _id: adjustment._id });
+      if (session) deleteQuery = deleteQuery.session(session);
+      await deleteQuery;
+      await updateAlertStatusForProduct(adjustment.product_id, session);
+    });
 
     res.status(200).json({
       success: true,
       message: 'Stock adjustment deleted successfully',
     });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      error: error.message,
+
+    await recordAudit(req, {
+      action: 'stock_adjustment.delete',
+      entityType: 'stock_adjustment',
+      entityId: req.params.id,
     });
+  } catch (error) {
+    next(error);
   }
 };
