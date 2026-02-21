@@ -22,6 +22,11 @@ const SaleItemSchema = new mongoose.Schema(
       required: [true, 'Please provide price'],
       min: 0,
     },
+    returned_quantity: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   { timestamps: true }
 );

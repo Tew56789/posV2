@@ -19,8 +19,13 @@ const SaleSchema = new mongoose.Schema(
     },
     sale_status: {
       type: String,
-      enum: ['completed', 'pending', 'returned', 'cancelled'],
+      enum: ['completed', 'pending', 'partial_returned', 'returned', 'cancelled'],
       default: 'completed',
+    },
+    refunded_amount: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
   },
   { timestamps: true }

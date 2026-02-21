@@ -1,6 +1,7 @@
 const { body, param } = require('express-validator');
 
 const paymentMethods = ['cash', 'card', 'bank_transfer', 'cheque'];
+const refundMethods = ['cash', 'card', 'bank_transfer', 'cheque', 'store_credit'];
 const transferStatuses = ['pending', 'in_transit', 'completed', 'cancelled'];
 const transferReasons = ['rebalance', 'store_opening', 'store_closing', 'seasonal', 'customer_request', 'other'];
 const adjustmentTypes = ['increase', 'decrease', 'physical_count'];
@@ -14,6 +15,16 @@ const createSaleRules = [
   body('items.*.quantity').isFloat({ gt: 0 }).withMessage('Item quantity must be greater than 0'),
   body('items.*.price').isFloat({ gte: 0 }).withMessage('Item price must be 0 or greater'),
   body('payment_method').optional().isIn(paymentMethods).withMessage('Invalid payment method'),
+];
+
+const createSaleRefundRules = [
+  ...idParamRule,
+  body('items').optional().isArray({ min: 1 }).withMessage('Please provide at least one return item'),
+  body('items.*.sale_item_id').optional().isMongoId().withMessage('Invalid sale item ID'),
+  body('items.*.quantity').optional().isFloat({ gt: 0 }).withMessage('Return quantity must be greater than 0'),
+  body('refund_method').optional().isIn(refundMethods).withMessage('Invalid refund method'),
+  body('reason').optional().isString().isLength({ max: 1000 }).withMessage('Reason is too long'),
+  body('notes').optional().isString().isLength({ max: 1000 }).withMessage('Notes is too long'),
 ];
 
 const createPurchaseRules = [
@@ -73,6 +84,7 @@ const updateAdjustmentRules = [
 module.exports = {
   idParamRule,
   createSaleRules,
+  createSaleRefundRules,
   createPurchaseRules,
   createTransferRules,
   updateTransferRules,
@@ -80,4 +92,3 @@ module.exports = {
   createAdjustmentRules,
   updateAdjustmentRules,
 };
-
